@@ -1,0 +1,62 @@
+resource "aws_security_group" "portal" {
+  name_prefix = "${var.app_name}-https-"
+  vpc_id      = var.vpc_id
+  ingress {
+    protocol    = "tcp"
+    from_port   = 443
+    to_port     = 443
+    cidr_blocks = [var.allowed_cidr]
+  }
+}
+
+resource "aws_vpc_security_group_egress_rule" "portal" {
+  security_group_id            = aws_security_group.portal.id
+  referenced_security_group_id = aws_security_group.app.id
+  from_port                    = 8501
+  to_port                      = 8501
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_lb" "portal" {
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.portal.id]
+  subnets            = var.public_subnet_ids
+  idle_timeout       = 360
+}
+
+resource "aws_lb_target_group" "portal" {
+  vpc_id      = var.vpc_id
+  protocol    = "HTTP"
+  port        = 8501
+  target_type = "ip"
+  health_check {
+    path = "/_stcore/health"
+  }
+}
+
+resource "aws_lb_listener" "portal" {
+  load_balancer_arn = aws_lb.portal.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = var.certificate_arn
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.portal.arn
+  }
+}
+
+resource "aws_route53_record" "portal" {
+  zone_id = var.hosted_zone_id
+  name    = var.portal_hostname
+  type    = "A"
+  alias {
+    name                   = aws_lb.portal.dns_name
+    zone_id                = aws_lb.portal.zone_id
+    evaluate_target_health = true
+  }
+}
+
+output "portal_url" {
+  value = "https://${aws_route53_record.portal.fqdn}"
+}
