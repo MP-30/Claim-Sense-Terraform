@@ -1,0 +1,52 @@
+name: Terraform checks and AWS plan
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.2"
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -lockfile=readonly
+      - run: terraform validate
+      - run: terraform test -filter=aws_readiness.tftest.hcl
+
+  plan:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.2"
+      - name: Load deployment inputs
+        env:
+          PLAN_INPUTS: ${{ vars.CLAIMSENSE_TFVARS_JSON }}
+        run: |
+          if [[ -z "$PLAN_INPUTS" ]]; then
+            echo "::error::Set the CLAIMSENSE_TFVARS_JSON repository variable."
+            exit 1
+          fi
+          jq -e 'type == "object"' <<< "$PLAN_INPUTS" >/dev/null
+          printf '%s\n' "$PLAN_INPUTS" > "$RUNNER_TEMP/claimsense.tfvars.json"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ap-south-1
+          allowed-account-ids: "405101250590"
+      - run: terraform init -lockfile=readonly
+      - run: terraform plan -input=false -no-color -var-file="$RUNNER_TEMP/claimsense.tfvars.json"
