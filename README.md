@@ -80,3 +80,13 @@ worker_image_tag   = "worker-RELEASE"
 3. Review a full account-specific plan before applying it. Check the RDS instance class and PostgreSQL version are offered in the selected region. Create an administrator-provisioned Cognito user and set a permanent password before signing into the portal.
 4. Load authorized policy, garage and prior-claim reference data into RDS. For a synthetic staging run, use the application repository’s existing demo generator against the staging database from a host with private connectivity. Upload the resulting PDFs through the portal. ECS tasks do not need a shared samples directory for uploads.
 5. Verify a queued submission reaches adjuster review. Replace the ECS task, sign in again and approve the saved claim. Check its final decision, S3 objects and audit history. For a credential rotation, refresh running ECS tasks and recycle warm Lambda environments so both receive the new password.
+
+### GitHub Actions
+
+Pull requests and pushes to main run formatting, validation and a mocked Terraform plan. To run an account-specific plan, manually dispatch **Terraform checks and AWS plan** on main.
+
+In IAM, configure the GitHub OIDC provider with issuer `https://token.actions.githubusercontent.com` and audience `sts.amazonaws.com`. Create a read-only planning role with the project inventory and ECR image lookup permissions. Its trust policy must allow `sts:AssumeRoleWithWebIdentity` for that provider and require both the audience and the exact subject for this repository's main branch. For repositories using the standard name-based subject, it is `repo:MP-30/Claim-Sense-Terraform:ref:refs/heads/main`. For repositories using immutable subject IDs, use the repository's exact ID-based main-branch subject. [GitHub OIDC setup](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
+
+Under **Settings → Secrets and variables → Actions → Variables**, set `AWS_PLAN_ROLE_ARN` to the role ARN and `CLAIMSENSE_TFVARS_JSON` to a JSON object containing the nine deployment inputs listed above. Store only nonsecret deployment inputs there. The application reads its OpenAI key from AWS at runtime.
+
+The Terraform root currently uses local state. Each hosted runner starts with empty state, so the AWS job provides a first-deployment preview. Configure a shared Terraform backend and migrate any existing AWS deployment state before using hosted runners to plan changes to managed infrastructure.
