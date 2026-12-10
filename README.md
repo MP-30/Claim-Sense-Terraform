@@ -50,8 +50,33 @@ Run `make local-apply` so the replacement task receives the key from SSM. If a c
 
 Run `make local-destroy` while LocalStack is running and confirm its plan. An S3 bucket containing PDFs must be emptied, including all versions and delete markers, before it can be destroyed. The demo ECR repository allows deletion with images. If this project started the emulator, run `localstack stop` after teardown.
 
-## Application deployment
+## AWS deployment
 
-The repository root is the **AWS** deployment configuration. It uses the same foundation module and also defines IAM, network access, an ECS task definition and a Fargate service. The `local-*` targets use the emulator configuration.
+The root configuration serves the Streamlit portal through a CIDR-restricted HTTPS load balancer. FastAPI listens inside the same private Fargate task. Both containers require Cognito sign-in. The API signs uploads to private S3 and sends claim IDs to SQS. The Lambda worker uses private RDS PostgreSQL 18 for claims and workflow checkpoints. RDS manages its password in Secrets Manager.
 
-For AWS, provision a private Amazon RDS PostgreSQL instance and scope its security group to ECS. Set `CLAIMS_DOCUMENTS_BUCKET` for both containers and grant the task role access to the bucket's upload prefix. Publish the image to ECR, inject the runtime secrets and start the API and portal. The deployment test is to submit a synthetic claim, replace the API task, and approve the saved review with its documents still available.
+### Account inputs
+
+Use a VPC with DNS enabled, two public ALB subnets in distinct availability zones with an internet gateway, and two private subnets spanning those zones with outbound HTTPS through NAT. The private tasks need to reach ECR, S3, Cognito, SQS, Secrets Manager, SSM, CloudWatch Logs and OpenAI. Supply the public Route 53 zone ID, a portal hostname in that zone, and an issued ACM certificate for the hostname in the ALB region. Create the OpenAI key as an SSM SecureString using the default SSM encryption key. The configured default parameter name is `/claimsense/openai_api_key`.
+
+Supply the following values in a private `terraform.tfvars` or via `TF_VAR_*`:
+
+```hcl
+aws_region         = "ap-south-1"
+vpc_id             = "vpc-..."
+public_subnet_ids  = ["subnet-public-a", "subnet-public-b"]
+private_subnet_ids = ["subnet-private-a", "subnet-private-b"]
+allowed_cidr       = "192.0.2.10/32" # replace with your actual egress address
+certificate_arn    = "arn:aws:acm:ap-south-1:ACCOUNT:certificate/ID"
+hosted_zone_id     = "YOUR_PUBLIC_ZONE_ID"
+portal_hostname    = "claims.example.org"
+image_tag          = "app-RELEASE"
+worker_image_tag   = "worker-RELEASE"
+```
+
+### Release sequence
+
+1. Validate with `terraform init`, `terraform validate` and, with Terraform 1.7 or newer, `terraform test`. The test uses a mocked AWS provider and runs only a plan.
+2. On the first authorized deployment, bootstrap the registry with `terraform apply -target=module.foundation.aws_ecr_repository.app`. Use distinct release tags for the two images. Build both Dockerfile targets for `linux/amd64` with `--provenance=false --sbom=false`, authenticate to ECR and publish them to that repository. The full plan resolves the tags to image digests.
+3. Review a full account-specific plan before applying it. Check the RDS instance class and PostgreSQL version are offered in the selected region. Create an administrator-provisioned Cognito user and set a permanent password before signing into the portal.
+4. Load authorized policy, garage and prior-claim reference data into RDS. For a synthetic staging run, use the application repository’s existing demo generator against the staging database from a host with private connectivity. Upload the resulting PDFs through the portal. ECS tasks do not need a shared samples directory for uploads.
+5. Verify a queued submission reaches adjuster review. Replace the ECS task, sign in again and approve the saved claim. Check its final decision, S3 objects and audit history. For a credential rotation, refresh running ECS tasks and recycle warm Lambda environments so both receive the new password.

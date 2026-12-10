@@ -11,19 +11,64 @@ variable "app_name" {
 }
 
 variable "image_tag" {
-  description = "Docker image tag pushed to ECR by deploy.sh"
+  description = "Release tag of the app image in the foundation ECR repository"
   type        = string
-  default     = "latest"
 }
 
 variable "allowed_cidr" {
-  description = "Who can open the portal/API. Use your own IP like 49.36.10.20/32 for anything beyond a demo"
+  description = "IPv4 CIDR permitted to reach the HTTPS portal"
   type        = string
-  default     = "0.0.0.0/0"
+  validation {
+    condition     = can(cidrnetmask(var.allowed_cidr)) && try(tonumber(split("/", var.allowed_cidr)[1]) > 0, false)
+    error_message = "Specify a restricted IPv4 CIDR for portal access."
+  }
 }
 
 variable "openai_param_name" {
-  description = "SSM Parameter Store name that holds the OpenAI key (created by deploy.sh, not by Terraform)"
+  description = "SSM Parameter Store name that holds the OpenAI key (provisioned separately using the default SSM encryption key)"
   type        = string
   default     = "/claimsense/openai_api_key"
+}
+
+variable "worker_image_tag" {
+  type        = string
+  description = "Release tag of the Lambda worker image in the same ECR repository."
+}
+
+variable "vpc_id" {
+  type        = string
+  description = "Existing VPC containing both sets of subnets."
+}
+
+variable "private_subnet_ids" {
+  type        = set(string)
+  description = "Private subnets in at least two AZs with outbound HTTPS through NAT."
+  validation {
+    condition     = length(var.private_subnet_ids) >= 2
+    error_message = "Provide private subnets in at least two availability zones."
+  }
+}
+
+variable "public_subnet_ids" {
+  type        = set(string)
+  description = "Internet-routed ALB subnets in at least two AZs."
+  validation {
+    condition     = length(var.public_subnet_ids) >= 2
+    error_message = "Provide public subnets in at least two availability zones."
+  }
+}
+
+variable "certificate_arn" {
+  type        = string
+  description = "Issued regional ACM certificate covering portal_hostname."
+}
+
+variable "portal_hostname" {
+  type        = string
+  description = "DNS name for the HTTPS portal."
+}
+
+variable "hosted_zone_id" {
+  type        = string
+  description = "Public Route 53 hosted zone that owns portal_hostname."
 }

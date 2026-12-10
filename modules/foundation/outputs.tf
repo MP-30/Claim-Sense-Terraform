@@ -21,3 +21,7 @@ output "documents_bucket" {
 output "documents_bucket_arn" {
   value = aws_s3_bucket.documents.arn
 }
+
+output "repository_name" {
+  value = aws_ecr_repository.app.name
+}

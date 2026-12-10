@@ -9,3 +9,4 @@ crash.*.log
 environments/localstack/local-deployment.auto.tfvars
 environments/localstack/local-worker.auto.tfvars
 environments/localstack/local-model.auto.tfvars.json
+/terraform.tfvars

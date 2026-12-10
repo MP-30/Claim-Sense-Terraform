@@ -14,21 +14,9 @@ provider "aws" {
 
 data "aws_caller_identity" "me" {}
 
-# Use the account's default VPC and its public subnets (keeps the demo simple)
-data "aws_vpc" "default" {
-  default = true
-}
-
-data "aws_subnets" "default" {
-  filter {
-    name   = "vpc-id"
-    values = [data.aws_vpc.default.id]
-  }
-}
-
 locals {
   openai_param_arn = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.me.account_id}:parameter${var.openai_param_name}"
-  image            = "${module.foundation.ecr_repository_url}:${var.image_tag}"
+  image            = "${module.foundation.ecr_repository_url}@${data.aws_ecr_image.app.image_digest}"
   log_options = {
     "awslogs-group"  = module.foundation.log_group
     "awslogs-region" = var.aws_region
@@ -79,22 +67,14 @@ resource "aws_iam_role_policy" "read_openai_key" {
 resource "aws_security_group" "app" {
   name        = "${var.app_name}-sg"
   description = "ClaimSense portal and API"
-  vpc_id      = data.aws_vpc.default.id
+  vpc_id      = var.vpc_id
 
   ingress {
-    description = "Streamlit portal"
-    from_port   = 8501
-    to_port     = 8501
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_cidr]
-  }
-
-  ingress {
-    description = "FastAPI (Swagger docs at /docs)"
-    from_port   = 8000
-    to_port     = 8000
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_cidr]
+    description     = "Portal from the HTTPS load balancer"
+    from_port       = 8501
+    to_port         = 8501
+    protocol        = "tcp"
+    security_groups = [aws_security_group.portal.id]
   }
 
   egress {
@@ -115,6 +95,8 @@ resource "aws_ecs_task_definition" "app" {
   memory                   = 2048     # 2 GB
   execution_role_arn       = aws_iam_role.execution.arn
 
+  task_role_arn = aws_iam_role.task.arn
+
   runtime_platform {
     operating_system_family = "LINUX"
     cpu_architecture        = "X86_64"
@@ -126,7 +108,17 @@ resource "aws_ecs_task_definition" "app" {
       image        = local.image
       essential    = true
       portMappings = [{ containerPort = 8000, protocol = "tcp" }]
-      secrets      = [{ name = "OPENAI_API_KEY", valueFrom = local.openai_param_arn }]
+      environment = [for name, value in merge(local.portal_environment, local.database_environment, {
+        CLAIMS_PROCESSING_QUEUE_URL = aws_sqs_queue.processing.url
+      }) : { name = name, value = value }]
+      secrets = [
+        { name = "OPENAI_API_KEY", valueFrom = local.openai_param_arn },
+        { name = "POSTGRES_PASSWORD", valueFrom = "${local.db_secret}:password::" }
+      ]
+      healthCheck = {
+        command  = ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+        interval = 15, timeout = 5, retries = 3, startPeriod = 30
+      }
       logConfiguration = {
         logDriver = "awslogs"
         options   = merge(local.log_options, { "awslogs-stream-prefix" = "api" })
@@ -137,9 +129,9 @@ resource "aws_ecs_task_definition" "app" {
       image        = local.image
       essential    = true
       command      = ["streamlit", "run", "ui/portal.py", "--server.port", "8501", "--server.address", "0.0.0.0", "--server.headless", "true"]
-      environment  = [{ name = "API_URL", value = "http://localhost:8000" }]
+      environment  = [for name, value in merge(local.portal_environment, { API_URL = "http://localhost:8000" }) : { name = name, value = value }]
       portMappings = [{ containerPort = 8501, protocol = "tcp" }]
-      dependsOn    = [{ containerName = "api", condition = "START" }]
+      dependsOn    = [{ containerName = "api", condition = "HEALTHY" }]
       logConfiguration = {
         logDriver = "awslogs"
         options   = merge(local.log_options, { "awslogs-stream-prefix" = "ui" })
@@ -149,16 +141,29 @@ resource "aws_ecs_task_definition" "app" {
 }
 
 resource "aws_ecs_service" "app" {
-  name                 = var.app_name
-  cluster              = module.foundation.cluster_arn
-  task_definition      = aws_ecs_task_definition.app.arn
-  desired_count        = 1
-  launch_type          = "FARGATE"
-  force_new_deployment = true # pick up a newly pushed :latest image on every apply
+  name                              = var.app_name
+  cluster                           = module.foundation.cluster_arn
+  task_definition                   = aws_ecs_task_definition.app.arn
+  desired_count                     = 1
+  launch_type                       = "FARGATE"
+  health_check_grace_period_seconds = 90
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.portal.arn
+    container_name   = "ui"
+    container_port   = 8501
+  }
+
+  depends_on = [
+    aws_lb_listener.portal, aws_iam_role_policy_attachment.execution,
+    aws_iam_role_policy.database, aws_iam_role_policy.read_openai_key,
+    aws_iam_role_policy.documents, aws_iam_role_policy.enqueue,
+    aws_lambda_event_source_mapping.processing, aws_lambda_event_source_mapping.processing_dead_letter
+  ]
 
   network_configuration {
-    subnets          = data.aws_subnets.default.ids
+    subnets          = var.private_subnet_ids
     security_groups  = [aws_security_group.app.id]
-    assign_public_ip = true # no load balancer in this demo; the task gets a public IP
+    assign_public_ip = false
   }
 }
