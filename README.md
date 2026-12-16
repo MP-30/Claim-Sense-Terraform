@@ -54,9 +54,27 @@ Run `make local-destroy` while LocalStack is running and confirm its plan. An S3
 
 The root configuration serves the Streamlit portal through a CIDR-restricted HTTPS load balancer. FastAPI listens inside the same private Fargate task. Both containers require Cognito sign-in. The API signs uploads to private S3 and sends claim IDs to SQS. The Lambda worker uses private RDS PostgreSQL 18 for claims and workflow checkpoints. RDS manages its password in Secrets Manager.
 
+### IAM for the claim-project profile
+
+The policies under [`iam/staging`](iam/staging) use account `405101250590`, region `ap-south-1`, and the default `claimsense` resource names. Use the existing `claim-project` IAM user for the deployment. An IAM administrator must create the customer-managed policies first.
+
+1. In **IAM → Policies → Create policy → JSON**, paste `ClaimSenseRuntimeBoundary.json` and name the policy `ClaimSenseRuntimeBoundary`. Terraform uses it as the permissions boundary on the three ECS and Lambda runtime roles. If those roles already exist, have the administrator verify their trust and attach the boundary to them before granting deployment access.
+2. Repeat **Create policy** for `ClaimSenseStagingBootstrap.json`, `ClaimSenseStagingServices.json`, and `ClaimSenseStagingRoleManagement.json`. Name each policy after its filename without the `.json` suffix. Under **IAM → Users → claim-project → Permissions → Add permissions → Attach policies directly**, select those three staging policies and save. [AWS IAM user permissions](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_change-permissions.html)
+3. In the Terraform root, select the profile and supply the runtime boundary before provisioning. The profile should resolve to `arn:aws:iam::405101250590:user/claim-project`.
+
+   ```bash
+   export AWS_PROFILE=claim-project
+   export TF_VAR_runtime_permissions_boundary_arn=arn:aws:iam::405101250590:policy/ClaimSenseRuntimeBoundary
+   aws sts get-caller-identity
+   ```
+
+4. Use the state bucket named `claimsense-tfstate-405101250590-ap-south-1`. The bootstrap policy covers creating it and enabling versioning and public access blocking. It also covers provisioning the staging network and storing the model key. Proceed with the account inputs and release sequence below.
+
 ### Account inputs
 
-Use a VPC with DNS enabled, two public ALB subnets in distinct availability zones with an internet gateway, and two private subnets spanning those zones with outbound HTTPS through NAT. The private tasks need to reach ECR, S3, Cognito, SQS, Secrets Manager, SSM, CloudWatch Logs and OpenAI. Supply the public Route 53 zone ID, a portal hostname in that zone, and an issued ACM certificate for the hostname in the ALB region. Create the OpenAI key as an SSM SecureString using the default SSM encryption key. The configured default parameter name is `/claimsense/openai_api_key`.
+Use a VPC with DNS enabled, two public ALB subnets in distinct availability zones with an internet gateway, and two private subnets spanning those zones with outbound HTTPS through NAT. The private tasks need to reach ECR, S3, Cognito, SQS, Secrets Manager, SSM, CloudWatch Logs and OpenAI. Supply a portal hostname and an issued ACM certificate for that hostname in the ALB region. Create the OpenAI key as an SSM SecureString using the default SSM encryption key. The configured default parameter name is `/claimsense/openai_api_key`.
+
+If Route 53 manages the hostname, supply its public `hosted_zone_id`. For an external DNS provider, omit `hosted_zone_id`. Add the ACM validation CNAME at the DNS provider and wait for ACM to issue the certificate. After applying Terraform, point the portal hostname's CNAME at `terraform output -raw portal_dns_target` before running the HTTPS smoke check. [ACM DNS validation](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html)
 
 Supply the following values in a private `terraform.tfvars` or via `TF_VAR_*`:
 
@@ -67,7 +85,7 @@ public_subnet_ids  = ["subnet-public-a", "subnet-public-b"]
 private_subnet_ids = ["subnet-private-a", "subnet-private-b"]
 allowed_cidr       = "192.0.2.10/32" # replace with your actual egress address
 certificate_arn    = "arn:aws:acm:ap-south-1:ACCOUNT:certificate/ID"
-hosted_zone_id     = "YOUR_PUBLIC_ZONE_ID"
+hosted_zone_id     = "YOUR_PUBLIC_ZONE_ID" # omit for external DNS
 portal_hostname    = "claims.example.org"
 image_tag          = "app-RELEASE"
 worker_image_tag   = "worker-RELEASE"
@@ -75,11 +93,28 @@ worker_image_tag   = "worker-RELEASE"
 
 ### Release sequence
 
-1. Validate with `terraform init`, `terraform validate` and, with Terraform 1.7 or newer, `terraform test`. The test uses a mocked AWS provider and runs only a plan.
-2. On the first authorized deployment, bootstrap the registry with `terraform apply -target=module.foundation.aws_ecr_repository.app`. Use distinct release tags for the two images. Build both Dockerfile targets for `linux/amd64` with `--provenance=false --sbom=false`, authenticate to ECR and publish them to that repository. The full plan resolves the tags to image digests.
-3. Review a full account-specific plan before applying it. Check the RDS instance class and PostgreSQL version are offered in the selected region. Create an administrator-provisioned Cognito user and set a permanent password before signing into the portal.
-4. Load authorized policy, garage and prior-claim reference data into RDS. For a synthetic staging run, use the application repository’s existing demo generator against the staging database from a host with private connectivity. Upload the resulting PDFs through the portal. ECS tasks do not need a shared samples directory for uploads.
-5. Verify a queued submission reaches adjuster review. Replace the ECS task, sign in again and approve the saved claim. Check its final decision, S3 objects and audit history. For a credential rotation, refresh running ECS tasks and recycle warm Lambda environments so both receive the new password.
+Use Terraform 1.10 or newer for AWS staging. In a fresh checkout, run `terraform init -backend=false -lockfile=readonly`, `terraform validate`, and `terraform test -filter=aws_readiness.tftest.hcl` for offline checks against a locally cached provider. Initialization can download the provider if it is absent. The test uses a mocked AWS provider.
+
+1. Use a dedicated private, versioned S3 bucket in `ap-south-1` for Terraform state. Enable bucket-level public access blocking. With the staging AWS account selected, initialize against the bucket. The backend uses the `claimsense/staging/terraform.tfstate` key and a separate S3 lock object.
+
+   ```bash
+   aws sts get-caller-identity
+   terraform init -lockfile=readonly -backend-config="bucket=YOUR_STATE_BUCKET"
+   ```
+
+   If this deployment already has local Terraform state, back it up and add `-migrate-state` to the init command from that checkout. If a resource exists outside Terraform state, import it before applying its configuration. In particular, the historical `claimsense` ECR repository may already exist. [S3 backend setup and permissions](https://developer.hashicorp.com/terraform/language/backend/s3)
+
+2. Before publishing the first staging release, review a targeted plan for `module.foundation.aws_ecr_repository.app` and apply it to create the registry or enforce immutable tags on the imported registry. Publish the `app` and `worker` images from the same application release using the [release workflow](https://github.com/MP-30/Claim-Sense/blob/main/.github/workflows/build.yml). Put the two release tags in `terraform.tfvars`. Terraform resolves them to digests.
+3. Check the RDS instance class and PostgreSQL version are offered in the selected region. Save and review the complete staging plan, then apply it with the staging deploy identity.
+
+   ```bash
+   terraform plan -input=false -lock-timeout=2m -out=staging.tfplan
+   terraform show -no-color staging.tfplan
+   terraform apply staging.tfplan
+   ```
+
+4. From the approved portal CIDR, run `make aws-smoke` with the AWS CLI, `jq`, and `curl` installed. The command checks that ECS reached the Terraform task revision, Lambda uses the intended image digest, and the HTTPS portal answers its health check. The AWS identity needs `ecs:DescribeServices` and `lambda:GetFunction` for the staging resources. ECS can roll back a failed rolling deployment when a previous completed revision exists. To roll back the full application and worker together, use the previous image tag pair in a new plan and rerun the smoke check. [ECS deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html)
+5. Create an administrator-provisioned Cognito user and set a permanent password. Against the synthetic staging database, run the application repository’s `python -m scripts.generate_data` from a trusted host with private database connectivity. Upload the resulting claim form and survey report PDFs through the portal. Verify a queued submission reaches adjuster review, replace the ECS task, sign in again and approve that same claim. Confirm the final decision, S3 objects, and audit history. The smoke check covers release health. This step covers login, upload, queue processing, and review.
 
 ### GitHub Actions
 
@@ -87,6 +122,6 @@ Pull requests and pushes to main run formatting, validation and a mocked Terrafo
 
 In IAM, configure the GitHub OIDC provider with issuer `https://token.actions.githubusercontent.com` and audience `sts.amazonaws.com`. Create a read-only planning role with the project inventory and ECR image lookup permissions. Its trust policy must allow `sts:AssumeRoleWithWebIdentity` for that provider and require both the audience and the exact subject for this repository's main branch. For repositories using the standard name-based subject, it is `repo:MP-30/Claim-Sense-Terraform:ref:refs/heads/main`. For repositories using immutable subject IDs, use the repository's exact ID-based main-branch subject. [GitHub OIDC setup](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
 
-Under **Settings → Secrets and variables → Actions → Variables**, set `AWS_PLAN_ROLE_ARN` to the role ARN and `CLAIMSENSE_TFVARS_JSON` to a JSON object containing the nine deployment inputs listed above. Store only nonsecret deployment inputs there. The application reads its OpenAI key from AWS at runtime.
+Under **Settings → Secrets and variables → Actions → Variables**, set `AWS_PLAN_ROLE_ARN` to the role ARN, `AWS_STATE_BUCKET` to the staging state bucket name, and `CLAIMSENSE_TFVARS_JSON` to a JSON object with the deployment inputs listed above. Store only nonsecret deployment inputs there. The application reads its OpenAI key from AWS at runtime.
 
-The Terraform root currently uses local state. Each hosted runner starts with empty state, so the AWS job provides a first-deployment preview. Configure a shared Terraform backend and migrate any existing AWS deployment state before using hosted runners to plan changes to managed infrastructure.
+The plan role needs to list the relevant state bucket prefix, read `claimsense/staging/terraform.tfstate`, and read, create, and delete the corresponding `terraform.tfstate.tflock` object. Give state write access to the deploy identity. LocalStack still uses its own local state under `environments/localstack/`. [S3 backend IAM permissions](https://developer.hashicorp.com/terraform/language/backend/s3#permissions-required)

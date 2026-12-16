@@ -6,6 +6,10 @@ APP_DIR ?= $(abspath ../Claim-Sense)
 APP_IMAGE ?= claim-sense-api:latest
 WORKER_IMAGE ?= claim-sense-worker:latest
 
+.PHONY: aws-smoke
+aws-smoke:
+	@TF="$(TF)" bash scripts/check-aws.sh
+
 .PHONY: local-up local-init local-image local-worker-image local-plan local-apply local-check local-seed local-user local-destroy
 
 local-up:
