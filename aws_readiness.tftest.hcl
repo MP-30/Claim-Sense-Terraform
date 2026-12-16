@@ -34,4 +34,30 @@ run "private_runtime" {
     condition     = aws_lambda_event_source_mapping.processing.batch_size == 1 && aws_lambda_function.worker.vpc_config[0].subnet_ids == var.private_subnet_ids
     error_message = "The worker must process one claim at a time in the private subnets."
   }
+  assert {
+    condition     = aws_ecs_service.app.deployment_circuit_breaker[0].enable && aws_ecs_service.app.deployment_circuit_breaker[0].rollback
+    error_message = "ECS must roll back failed rolling deployments when a completed revision exists."
+  }
+}
+
+run "external_dns" {
+  command = plan
+
+  variables {
+    hosted_zone_id                   = null
+    portal_hostname                  = "claims.example.org"
+    runtime_permissions_boundary_arn = "arn:aws:iam::405101250590:policy/ClaimSenseRuntimeBoundary"
+  }
+
+  assert {
+    condition     = length(aws_route53_record.portal) == 0 && output.portal_url == "https://claims.example.org"
+    error_message = "Externally managed DNS must skip Route 53 and use the configured portal hostname."
+  }
+  assert {
+    condition = alltrue([
+      for role in [aws_iam_role.execution, aws_iam_role.task, aws_iam_role.worker] :
+      role.permissions_boundary == var.runtime_permissions_boundary_arn
+    ])
+    error_message = "Each runtime role must use the configured permissions boundary."
+  }
 }
