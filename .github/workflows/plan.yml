@@ -47,6 +47,15 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ap-south-1
-          allowed-account-ids: "405101250590"
-      - run: terraform init -lockfile=readonly
-      - run: terraform plan -input=false -no-color -var-file="$RUNNER_TEMP/claimsense.tfvars.json"
+      - name: Verify AWS account
+        run: test "$(aws sts get-caller-identity --query Account --output text)" = "405101250590"
+      - name: Initialize staging state
+        env:
+          STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
+        run: |
+          if [[ -z "$STATE_BUCKET" ]]; then
+            echo "::error::Set the AWS_STATE_BUCKET repository variable."
+            exit 1
+          fi
+          terraform init -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET"
+      - run: terraform plan -input=false -no-color -lock-timeout=2m -var-file="$RUNNER_TEMP/claimsense.tfvars.json"
