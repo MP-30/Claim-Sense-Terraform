@@ -1,7 +1,8 @@
 # ---------------------------------------------------------------- image registry
 resource "aws_ecr_repository" "app" {
-  name         = var.app_name
-  force_delete = true # lets `terraform destroy` remove the repo even if images exist
+  name                 = var.app_name
+  force_delete         = var.ecr_force_delete
+  image_tag_mutability = var.ecr_image_tag_mutability
 
   image_scanning_configuration {
     scan_on_push = true
