@@ -1,0 +1,132 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CreateBoundedRuntimeRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::405101250590:role/claimsense-execution-role",
+        "arn:aws:iam::405101250590:role/claimsense-task",
+        "arn:aws:iam::405101250590:role/claimsense-worker"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::405101250590:policy/ClaimSenseRuntimeBoundary"
+        }
+      }
+    },
+    {
+      "Sid": "ManageRuntimeRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:ListRoleTags",
+        "iam:ListRolePolicies",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::405101250590:role/claimsense-execution-role",
+        "arn:aws:iam::405101250590:role/claimsense-task",
+        "arn:aws:iam::405101250590:role/claimsense-worker"
+      ]
+    },
+    {
+      "Sid": "ConfigureBoundedRuntimeRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PutRolePolicy",
+        "iam:UpdateAssumeRolePolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::405101250590:role/claimsense-execution-role",
+        "arn:aws:iam::405101250590:role/claimsense-task",
+        "arn:aws:iam::405101250590:role/claimsense-worker"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::405101250590:policy/ClaimSenseRuntimeBoundary"
+        }
+      }
+    },
+    {
+      "Sid": "AttachExecutionPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": [
+        "arn:aws:iam::405101250590:role/claimsense-execution-role",
+        "arn:aws:iam::405101250590:role/claimsense-worker"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "iam:PolicyARN": [
+            "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+            "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "PassECSRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PassRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::405101250590:role/claimsense-execution-role",
+        "arn:aws:iam::405101250590:role/claimsense-task"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "ecs-tasks.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassLambdaRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PassRole"
+      ],
+      "Resource": "arn:aws:iam::405101250590:role/claimsense-worker",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "FirstUseServiceLinkedRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateServiceLinkedRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::405101250590:role/aws-service-role/ecs.amazonaws.com/*",
+        "arn:aws:iam::405101250590:role/aws-service-role/elasticloadbalancing.amazonaws.com/*",
+        "arn:aws:iam::405101250590:role/aws-service-role/rds.amazonaws.com/*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": [
+            "ecs.amazonaws.com",
+            "elasticloadbalancing.amazonaws.com",
+            "rds.amazonaws.com"
+          ]
+        }
+      }
+    }
+  ]
+}
