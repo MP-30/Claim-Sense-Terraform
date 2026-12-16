@@ -34,7 +34,8 @@ resource "aws_iam_role_policy" "enqueue" {
 }
 
 resource "aws_iam_role" "worker" {
-  name = local.worker_name
+  name                 = local.worker_name
+  permissions_boundary = var.runtime_permissions_boundary_arn
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

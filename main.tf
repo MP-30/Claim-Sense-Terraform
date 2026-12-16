@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.5"
+  required_version = ">= 1.10"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -24,8 +24,10 @@ locals {
 }
 
 module "foundation" {
-  source   = "./modules/foundation"
-  app_name = var.app_name
+  source                   = "./modules/foundation"
+  app_name                 = var.app_name
+  ecr_force_delete         = false
+  ecr_image_tag_mutability = "IMMUTABLE"
 }
 
 # ---------------------------------------------------------------- IAM
@@ -40,8 +42,9 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
 }
 
 resource "aws_iam_role" "execution" {
-  name               = "${var.app_name}-execution-role"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.app_name}-execution-role"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.runtime_permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "execution" {
@@ -147,6 +150,11 @@ resource "aws_ecs_service" "app" {
   desired_count                     = 1
   launch_type                       = "FARGATE"
   health_check_grace_period_seconds = 90
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
 
   load_balancer {
     target_group_arn = aws_lb_target_group.portal.arn

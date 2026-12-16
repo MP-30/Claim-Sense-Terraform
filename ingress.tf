@@ -47,6 +47,7 @@ resource "aws_lb_listener" "portal" {
 }
 
 resource "aws_route53_record" "portal" {
+  count   = var.hosted_zone_id == null ? 0 : 1
   zone_id = var.hosted_zone_id
   name    = var.portal_hostname
   type    = "A"
@@ -57,6 +58,16 @@ resource "aws_route53_record" "portal" {
   }
 }
 
+moved {
+  from = aws_route53_record.portal
+  to   = aws_route53_record.portal[0]
+}
+
 output "portal_url" {
-  value = "https://${aws_route53_record.portal.fqdn}"
+  value = "https://${trimsuffix(var.portal_hostname, ".")}"
+}
+
+output "portal_dns_target" {
+  description = "ALB hostname for the portal CNAME when DNS is managed externally."
+  value       = aws_lb.portal.dns_name
 }

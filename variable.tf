@@ -70,5 +70,12 @@ variable "portal_hostname" {
 
 variable "hosted_zone_id" {
   type        = string
-  description = "Public Route 53 hosted zone that owns portal_hostname."
+  description = "Public Route 53 hosted zone that owns portal_hostname. Omit when managing the portal DNS record externally."
+  default     = null
+}
+
+variable "runtime_permissions_boundary_arn" {
+  type        = string
+  description = "Optional IAM permissions boundary applied to the three ECS and Lambda runtime roles. Required with the supplied staging deployer policies."
+  default     = null
 }

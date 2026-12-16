@@ -12,8 +12,9 @@ resource "aws_iam_role_policy" "database" {
 }
 
 resource "aws_iam_role" "task" {
-  name               = "${var.app_name}-task"
-  assume_role_policy = aws_iam_role.execution.assume_role_policy
+  name                 = "${var.app_name}-task"
+  assume_role_policy   = aws_iam_role.execution.assume_role_policy
+  permissions_boundary = var.runtime_permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy" "documents" {
