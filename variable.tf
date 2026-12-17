@@ -25,6 +25,16 @@ variable "allowed_cidr" {
   }
 }
 
+variable "public_portal" {
+  description = "Allow public IPv4 HTTPS access to the Cognito-authenticated portal."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.public_portal || var.allowed_cidr == null
+    error_message = "Choose public_portal or a restricted allowed_cidr for HTTPS access."
+  }
+}
+
 variable "create_staging_network" {
   type        = bool
   default     = false
