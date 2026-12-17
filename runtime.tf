@@ -28,7 +28,7 @@ locals {
 
 resource "aws_security_group" "worker" {
   name_prefix = "${var.app_name}-worker-"
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
   egress {
     protocol    = "-1"
     from_port   = 0
@@ -39,7 +39,7 @@ resource "aws_security_group" "worker" {
 
 resource "aws_security_group" "database" {
   name_prefix = "${var.app_name}-db-"
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
   ingress {
     protocol        = "tcp"
     from_port       = 5432
@@ -50,7 +50,7 @@ resource "aws_security_group" "database" {
 
 resource "aws_db_subnet_group" "app" {
   name       = var.app_name
-  subnet_ids = var.private_subnet_ids
+  subnet_ids = local.private_subnet_ids
 }
 
 resource "aws_db_instance" "app" {

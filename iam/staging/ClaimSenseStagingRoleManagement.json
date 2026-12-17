@@ -2,6 +2,12 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadRuntimeBoundary",
+      "Effect": "Allow",
+      "Action": ["iam:GetPolicy"],
+      "Resource": "arn:aws:iam::405101250590:policy/ClaimSenseRuntimeBoundary"
+    },
+    {
       "Sid": "CreateBoundedRuntimeRole",
       "Effect": "Allow",
       "Action": [

@@ -22,6 +22,10 @@ output "aws_region" {
   value = var.aws_region
 }
 
+output "staging_network" {
+  value = var.create_staging_network ? module.staging_network[0] : null
+}
+
 output "log_group" {
   value = module.foundation.log_group
 }

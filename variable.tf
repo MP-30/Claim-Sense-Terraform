@@ -18,9 +18,20 @@ variable "image_tag" {
 variable "allowed_cidr" {
   description = "IPv4 CIDR permitted to reach the HTTPS portal"
   type        = string
+  default     = null
   validation {
-    condition     = can(cidrnetmask(var.allowed_cidr)) && try(tonumber(split("/", var.allowed_cidr)[1]) > 0, false)
+    condition     = var.allowed_cidr == null || (can(cidrnetmask(var.allowed_cidr)) && try(tonumber(split("/", var.allowed_cidr)[1]) > 0, false))
     error_message = "Specify a restricted IPv4 CIDR for portal access."
+  }
+}
+
+variable "create_staging_network" {
+  type        = bool
+  default     = false
+  description = "Create a two-AZ staging VPC with a single public NAT Gateway in Mumbai."
+  validation {
+    condition     = !var.create_staging_network || var.aws_region == "ap-south-1"
+    error_message = "The staging network is configured for ap-south-1."
   }
 }
 
@@ -38,13 +49,19 @@ variable "worker_image_tag" {
 variable "vpc_id" {
   type        = string
   description = "Existing VPC containing both sets of subnets."
+  default     = null
+  validation {
+    condition     = var.create_staging_network || var.vpc_id != null
+    error_message = "Provide an existing VPC or enable create_staging_network."
+  }
 }
 
 variable "private_subnet_ids" {
   type        = set(string)
   description = "Private subnets in at least two AZs with outbound HTTPS through NAT."
+  default     = []
   validation {
-    condition     = length(var.private_subnet_ids) >= 2
+    condition     = var.create_staging_network || length(var.private_subnet_ids) >= 2
     error_message = "Provide private subnets in at least two availability zones."
   }
 }
@@ -52,8 +69,9 @@ variable "private_subnet_ids" {
 variable "public_subnet_ids" {
   type        = set(string)
   description = "Internet-routed ALB subnets in at least two AZs."
+  default     = []
   validation {
-    condition     = length(var.public_subnet_ids) >= 2
+    condition     = var.create_staging_network || length(var.public_subnet_ids) >= 2
     error_message = "Provide public subnets in at least two availability zones."
   }
 }
@@ -61,11 +79,13 @@ variable "public_subnet_ids" {
 variable "certificate_arn" {
   type        = string
   description = "Issued regional ACM certificate covering portal_hostname."
+  default     = null
 }
 
 variable "portal_hostname" {
   type        = string
   description = "DNS name for the HTTPS portal."
+  default     = null
 }
 
 variable "hosted_zone_id" {
