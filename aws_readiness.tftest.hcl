@@ -8,15 +8,16 @@ mock_provider "aws" {
 }
 
 variables {
-  vpc_id             = "vpc-0123456789abcdef0"
-  public_subnet_ids  = ["subnet-00000000000000001", "subnet-00000000000000002"]
-  private_subnet_ids = ["subnet-00000000000000003", "subnet-00000000000000004"]
-  allowed_cidr       = "192.0.2.10/32"
-  certificate_arn    = "arn:aws:acm:ap-south-1:123456789012:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-  hosted_zone_id     = "Z123456789"
-  portal_hostname    = "claims.example.org"
-  image_tag          = "app-test"
-  worker_image_tag   = "worker-test"
+  create_staging_network = false
+  vpc_id                 = "vpc-0123456789abcdef0"
+  public_subnet_ids      = ["subnet-00000000000000001", "subnet-00000000000000002"]
+  private_subnet_ids     = ["subnet-00000000000000003", "subnet-00000000000000004"]
+  allowed_cidr           = "192.0.2.10/32"
+  certificate_arn        = "arn:aws:acm:ap-south-1:123456789012:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  hosted_zone_id         = "Z123456789"
+  portal_hostname        = "claims.example.org"
+  image_tag              = "app-test"
+  worker_image_tag       = "worker-test"
 }
 
 run "private_runtime" {

@@ -15,12 +15,21 @@ provider "aws" {
 data "aws_caller_identity" "me" {}
 
 locals {
+  vpc_id             = var.create_staging_network ? module.staging_network[0].vpc_id : var.vpc_id
+  private_subnet_ids = var.create_staging_network ? toset(module.staging_network[0].private_subnet_ids) : var.private_subnet_ids
+  public_subnet_ids  = var.create_staging_network ? toset(module.staging_network[0].public_subnet_ids) : var.public_subnet_ids
+
   openai_param_arn = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.me.account_id}:parameter${var.openai_param_name}"
   image            = "${module.foundation.ecr_repository_url}@${data.aws_ecr_image.app.image_digest}"
   log_options = {
     "awslogs-group"  = module.foundation.log_group
     "awslogs-region" = var.aws_region
   }
+}
+
+module "staging_network" {
+  count  = var.create_staging_network ? 1 : 0
+  source = "./modules/staging-network"
 }
 
 module "foundation" {
@@ -70,7 +79,7 @@ resource "aws_iam_role_policy" "read_openai_key" {
 resource "aws_security_group" "app" {
   name        = "${var.app_name}-sg"
   description = "ClaimSense portal and API"
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
 
   ingress {
     description     = "Portal from the HTTPS load balancer"
@@ -170,7 +179,7 @@ resource "aws_ecs_service" "app" {
   ]
 
   network_configuration {
-    subnets          = var.private_subnet_ids
+    subnets          = local.private_subnet_ids
     security_groups  = [aws_security_group.app.id]
     assign_public_ip = false
   }

@@ -211,6 +211,7 @@
       "Effect": "Allow",
       "Action": [
         "cognito-idp:DescribeUserPool",
+        "cognito-idp:GetUserPoolMfaConfig",
         "cognito-idp:UpdateUserPool",
         "cognito-idp:DeleteUserPool",
         "cognito-idp:CreateUserPoolClient",

@@ -1,11 +1,14 @@
 resource "aws_security_group" "portal" {
   name_prefix = "${var.app_name}-https-"
-  vpc_id      = var.vpc_id
-  ingress {
-    protocol    = "tcp"
-    from_port   = 443
-    to_port     = 443
-    cidr_blocks = [var.allowed_cidr]
+  vpc_id      = local.vpc_id
+  dynamic "ingress" {
+    for_each = var.allowed_cidr == null ? [] : [var.allowed_cidr]
+    content {
+      protocol    = "tcp"
+      from_port   = 443
+      to_port     = 443
+      cidr_blocks = [ingress.value]
+    }
   }
 }
 
@@ -20,12 +23,12 @@ resource "aws_vpc_security_group_egress_rule" "portal" {
 resource "aws_lb" "portal" {
   load_balancer_type = "application"
   security_groups    = [aws_security_group.portal.id]
-  subnets            = var.public_subnet_ids
+  subnets            = local.public_subnet_ids
   idle_timeout       = 360
 }
 
 resource "aws_lb_target_group" "portal" {
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
   protocol    = "HTTP"
   port        = 8501
   target_type = "ip"
@@ -40,6 +43,13 @@ resource "aws_lb_listener" "portal" {
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   certificate_arn   = var.certificate_arn
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for value in [var.certificate_arn, var.portal_hostname, var.allowed_cidr] : value != null && value != ""])
+      error_message = "Supply the issued ACM certificate, portal hostname, and allowed IPv4 CIDR before creating the HTTPS listener."
+    }
+  }
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.portal.arn
@@ -64,7 +74,7 @@ moved {
 }
 
 output "portal_url" {
-  value = "https://${trimsuffix(var.portal_hostname, ".")}"
+  value = var.portal_hostname == null ? null : "https://${trimsuffix(var.portal_hostname, ".")}"
 }
 
 output "portal_dns_target" {

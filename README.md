@@ -76,6 +76,8 @@ Use a VPC with DNS enabled, two public ALB subnets in distinct availability zone
 
 If Route 53 manages the hostname, supply its public `hosted_zone_id`. For an external DNS provider, omit `hosted_zone_id`. Add the ACM validation CNAME at the DNS provider and wait for ACM to issue the certificate. After applying Terraform, point the portal hostname's CNAME at `terraform output -raw portal_dns_target` before running the HTTPS smoke check. [ACM DNS validation](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html)
 
+For dedicated Mumbai staging, set `create_staging_network = true` in place of the existing VPC and subnet inputs. This creates private and public subnets in two Availability Zones and shares a single NAT Gateway. You can first plan and apply `-target=module.staging_network` while the portal hostname and certificate are pending. Use the same Terraform state and keep this option enabled on subsequent plans.
+
 Supply the following values in a private `terraform.tfvars` or via `TF_VAR_*`:
 
 ```hcl
