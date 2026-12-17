@@ -9,6 +9,7 @@ mock_provider "aws" {
 
 variables {
   create_staging_network = false
+  public_portal          = false
   vpc_id                 = "vpc-0123456789abcdef0"
   public_subnet_ids      = ["subnet-00000000000000001", "subnet-00000000000000002"]
   private_subnet_ids     = ["subnet-00000000000000003", "subnet-00000000000000004"]
@@ -28,7 +29,7 @@ run "private_runtime" {
     error_message = "The API and database must stay private and the database must be encrypted."
   }
   assert {
-    condition     = aws_lb_listener.portal.protocol == "HTTPS" && aws_lb_target_group.portal.port == 8501 && local.portal_environment.CLAIMS_AUTH_REQUIRED == "true"
+    condition     = aws_lb_listener.portal.protocol == "HTTPS" && aws_lb_target_group.portal.port == 8501 && local.portal_environment.CLAIMS_AUTH_REQUIRED == "true" && local.portal_cidr == var.allowed_cidr
     error_message = "Expose only the portal through HTTPS and require authentication."
   }
   assert {
@@ -38,6 +39,29 @@ run "private_runtime" {
   assert {
     condition     = aws_ecs_service.app.deployment_circuit_breaker[0].enable && aws_ecs_service.app.deployment_circuit_breaker[0].rollback
     error_message = "ECS must roll back failed rolling deployments when a completed revision exists."
+  }
+}
+
+run "public_portal_requires_sign_in" {
+  command = plan
+
+  variables {
+    public_portal  = true
+    allowed_cidr   = null
+    hosted_zone_id = null
+  }
+
+  assert {
+    condition = length(aws_security_group.portal.ingress) == 1 && alltrue([
+      for rule in aws_security_group.portal.ingress :
+      toset(rule.cidr_blocks) == toset(["0.0.0.0/0"]) && rule.from_port == 443 && rule.to_port == 443
+    ])
+    error_message = "Public ingress must be limited to HTTPS on the load balancer."
+  }
+
+  assert {
+    condition     = local.portal_environment.CLAIMS_AUTH_REQUIRED == "true" && aws_cognito_user_pool.portal.admin_create_user_config[0].allow_admin_create_user_only && !aws_ecs_service.app.network_configuration[0].assign_public_ip
+    error_message = "The public portal must require administrator-provisioned Cognito accounts and keep ECS tasks private."
   }
 }
 

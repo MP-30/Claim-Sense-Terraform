@@ -1,8 +1,12 @@
+locals {
+  portal_cidr = var.public_portal ? "0.0.0.0/0" : var.allowed_cidr
+}
+
 resource "aws_security_group" "portal" {
   name_prefix = "${var.app_name}-https-"
   vpc_id      = local.vpc_id
   dynamic "ingress" {
-    for_each = var.allowed_cidr == null ? [] : [var.allowed_cidr]
+    for_each = local.portal_cidr == null ? [] : [local.portal_cidr]
     content {
       protocol    = "tcp"
       from_port   = 443
@@ -46,8 +50,8 @@ resource "aws_lb_listener" "portal" {
 
   lifecycle {
     precondition {
-      condition     = alltrue([for value in [var.certificate_arn, var.portal_hostname, var.allowed_cidr] : value != null && value != ""])
-      error_message = "Supply the issued ACM certificate, portal hostname, and allowed IPv4 CIDR before creating the HTTPS listener."
+      condition     = alltrue([for value in [var.certificate_arn, var.portal_hostname, local.portal_cidr] : value != null && value != ""])
+      error_message = "Supply an issued ACM certificate and portal hostname, then choose public_portal or an allowed IPv4 CIDR before creating the HTTPS listener."
     }
   }
   default_action {
