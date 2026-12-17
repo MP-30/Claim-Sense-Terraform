@@ -52,7 +52,11 @@ Run `make local-destroy` while LocalStack is running and confirm its plan. An S3
 
 ## AWS deployment
 
-The root configuration serves the Streamlit portal through a CIDR-restricted HTTPS load balancer. FastAPI listens inside the same private Fargate task. Both containers require Cognito sign-in. The API signs uploads to private S3 and sends claim IDs to SQS. The Lambda worker uses private RDS PostgreSQL 18 for claims and workflow checkpoints. RDS manages its password in Secrets Manager.
+The root configuration serves the Streamlit portal through an HTTPS load balancer. FastAPI listens inside the same private Fargate task. Both containers require Cognito sign-in. The API signs uploads to private S3 and sends claim IDs to SQS. The Lambda worker uses private RDS PostgreSQL 18 for claims and workflow checkpoints. RDS manages its password in Secrets Manager.
+
+The 17 December 2026 deployment in Mumbai verified public HTTPS, the signed-out Cognito form, ECS health, private encrypted PostgreSQL 18.3, and both SQS event mappings. The authenticated synthetic claim acceptance test remains open for AWS. [Application staging record](https://github.com/MP-30/Claim-Sense/blob/main/infra.md#3-aws-deployment)
+
+The portal went offline on 17 December 2026. Teardown deleted the ECS service, load balancer, Lambda worker, queues, Cognito pool, document bucket, RDS instance, NAT Gateway, Elastic IP, and VPC. The database was deleted without a final snapshot, and no automated backups or managed staging resources remained. The existing `claimsense` ECR repository and release tags remain available for another deployment.
 
 ### IAM for the claim-project profile
 
@@ -75,6 +79,8 @@ The policies under [`iam/staging`](iam/staging) use account `405101250590`, regi
 Use a VPC with DNS enabled, two public ALB subnets in distinct availability zones with an internet gateway, and two private subnets spanning those zones with outbound HTTPS through NAT. The private tasks need to reach ECR, S3, Cognito, SQS, Secrets Manager, SSM, CloudWatch Logs and OpenAI. Supply a portal hostname and an issued ACM certificate for that hostname in the ALB region. Create the OpenAI key as an SSM SecureString using the default SSM encryption key. The configured default parameter name is `/claimsense/openai_api_key`.
 
 If Route 53 manages the hostname, supply its public `hosted_zone_id`. For an external DNS provider, omit `hosted_zone_id`. Add the ACM validation CNAME at the DNS provider and wait for ACM to issue the certificate. After applying Terraform, point the portal hostname's CNAME at `terraform output -raw portal_dns_target` before running the HTTPS smoke check. [ACM DNS validation](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html)
+
+Set `public_portal = true` and omit `allowed_cidr` to let anyone on the public IPv4 internet reach the HTTPS sign-in page. Use `allowed_cidr` for a portal restricted to an approved network. Cognito requires administrator-provisioned accounts in either configuration.
 
 For dedicated Mumbai staging, set `create_staging_network = true` in place of the existing VPC and subnet inputs. This creates private and public subnets in two Availability Zones and shares a single NAT Gateway. You can first plan and apply `-target=module.staging_network` while the portal hostname and certificate are pending. Use the same Terraform state and keep this option enabled on subsequent plans.
 
@@ -115,8 +121,34 @@ Use Terraform 1.10 or newer for AWS staging. In a fresh checkout, run `terraform
    terraform apply staging.tfplan
    ```
 
-4. From the approved portal CIDR, run `make aws-smoke` with the AWS CLI, `jq`, and `curl` installed. The command checks that ECS reached the Terraform task revision, Lambda uses the intended image digest, and the HTTPS portal answers its health check. The AWS identity needs `ecs:DescribeServices` and `lambda:GetFunction` for the staging resources. ECS can roll back a failed rolling deployment when a previous completed revision exists. To roll back the full application and worker together, use the previous image tag pair in a new plan and rerun the smoke check. [ECS deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html)
+4. Run `make aws-smoke` with the AWS CLI, `jq`, and `curl` installed. For a restricted portal, run it from the approved CIDR. The command checks that ECS reached the Terraform task revision, Lambda uses the intended image digest, and the HTTPS portal answers its health check. The AWS identity needs `ecs:DescribeServices` and `lambda:GetFunction` for the staging resources. ECS can roll back a failed rolling deployment when a previous completed revision exists. To roll back the full application and worker together, use the previous image tag pair in a new plan and rerun the smoke check. [ECS deployment circuit breaker](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html)
 5. Create an administrator-provisioned Cognito user and set a permanent password. Against the synthetic staging database, run the application repository’s `python -m scripts.generate_data` from a trusted host with private database connectivity. Upload the resulting claim form and survey report PDFs through the portal. Verify a queued submission reaches adjuster review, replace the ECS task, sign in again and approve that same claim. Confirm the final decision, S3 objects, and audit history. The smoke check covers release health. This step covers login, upload, queue processing, and review.
+
+### AWS staging teardown
+
+Use the same AWS profile, backend bucket, and Terraform inputs as the deployment. Verify the AWS identity and drain ECS and the two Lambda queue mappings before destroying the runtime. Remove the worker’s VPC configuration and wait for its Hyperplane network interfaces to disappear before deleting the function and its execution role. Lambda uses that role during network interface cleanup, which can take up to 20 minutes. Review the document bucket and the database retention choice. A versioned S3 bucket must be empty of object versions and delete markers before Terraform can remove it. [Lambda VPC network interface lifecycle](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html#vpc-enis)
+
+The `claimsense` ECR repository existed before this staging environment. If it is present in staging state, remove its Terraform state entry before planning teardown so the repository and release images survive. The RDS configuration creates a final snapshot by default. For an ephemeral run where data can be discarded, an authorized operator can delete the database with `--skip-final-snapshot --delete-automated-backups`, wait for `DBInstanceNotFound`, and let Terraform refresh the state before planning the remaining teardown.
+
+```bash
+export AWS_PROFILE=claim-project AWS_REGION=ap-south-1
+aws sts get-caller-identity
+terraform state list
+# Run this only if the list contains the shared ECR repository.
+terraform state rm module.foundation.aws_ecr_repository.app
+terraform plan -destroy -input=false -lock-timeout=2m -out=staging-destroy.tfplan
+terraform show -no-color staging-destroy.tfplan
+terraform apply staging-destroy.tfplan
+terraform state list
+```
+
+Verify that the ECS service, Lambda worker, RDS instance, load balancer, NAT Gateway, and Elastic IP are gone. The external portal CNAME, ACM certificate, SSM parameter, and Terraform state bucket are managed outside the runtime configuration. Review them separately after teardown. If retiring the environment permanently, remove the portal CNAME from the current DNS provider. Keep the ACM validation record for certificate renewal if retaining the certificate. Empty the state bucket’s versions only after the runtime teardown and any required state retention are complete.
+
+An IAM administrator can remove the external AWS resources or delegate cleanup on the staging resources. The additional actions are `acm:DeleteCertificate` for the portal certificate, `ssm:DeleteParameter` for `/claimsense/openai_api_key`, `s3:ListBucketVersions` and `s3:DeleteBucket` for the state bucket, and `s3:DeleteObjectVersion` on its staging state and lock objects.
+
+After the 17 December 2026 teardown, `claim-project` lacked permission to delete the certificate, delete the SSM parameter, or list the state bucket’s object versions. The external `claims` CNAME still resolved to the deleted load balancer. These items remain for administrator or DNS-owner cleanup.
+
+If Lambda leaves a network interface behind, inspect it with `aws ec2 describe-network-interfaces`. After AWS changes its type from `lambda` to `interface`, an administrator can remove the orphan by granting `ec2:DeleteNetworkInterface` for that interface or deleting it directly. Retry the Terraform destroy plan after the interface is gone. [Lambda VPC network interface lifecycle](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html#vpc-enis)
 
 ### GitHub Actions
 
